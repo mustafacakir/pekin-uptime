@@ -1,0 +1,61 @@
+# Dışarıdan canlılık kontrolü: sunucunun kendisi kapanırsa içerideki izleme de susar; bu iş GitHub'ın makinesinden 5 dakikada bir
+# ürünlerin sağlık adreslerini dener. Bir adres art arda 3 denemede (20 sn arayla) yanıt vermezse "Canlı kontrol başarısız" konulu
+# issue açılır (GitHub e-posta ve mobil bildirim gönderir); düzelince issue'ya yorum yazılıp kapatılır.
+name: uptime
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+permissions:
+  issues: write
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Sağlık adreslerini dene
+        id: probe
+        shell: bash
+        run: |
+          # ad|adres|yanıtta aranacak metin
+          targets=(
+            "Hayrat API (veritabanı dahil)|https://api.pekinteknoloji.com/api/health/ready|\"status\":\"ready\""
+            "Hayrat yönetim paneli|https://admin.pekinteknoloji.com/|"
+            "Mesaj|https://mesaj.pekinteknoloji.com/health|Healthy"
+            "Pekin Hesap|https://hesabim.pekinteknoloji.com/health|Healthy"
+            "Operasyon|https://operasyon.pekinteknoloji.com/health|Healthy"
+            "dernekplatform.com|https://dernekplatform.com/|"
+          )
+          failed=""
+          for t in "${targets[@]}"; do
+            IFS='|' read -r name url expect <<< "$t"
+            ok=0
+            for attempt in 1 2 3; do
+              body=$(curl -sS -m 15 -o - -w '\n%{http_code}' "$url" 2>/dev/null || true)
+              code=$(tail -n1 <<< "$body")
+              if [[ "$code" =~ ^(200|204)$ ]] && { [[ -z "$expect" ]] || grep -qF "$expect" <<< "$body"; }; then ok=1; break; fi
+              [[ $attempt -lt 3 ]] && sleep 20
+            done
+            if [[ $ok -eq 1 ]]; then echo "OK   $name"; else echo "HATA $name ($url → ${code:-yanıt yok})"; failed+="- **$name**: \`$url\` → ${code:-yanıt yok}"$'\n'; fi
+          done
+          { echo "failed<<EOF"; printf '%s' "$failed"; echo "EOF"; } >> "$GITHUB_OUTPUT"
+      - name: Issue aç / kapat
+        uses: actions/github-script@v7
+        env:
+          FAILED: ${{ steps.probe.outputs.failed }}
+        with:
+          script: |
+            const title = "Canlı kontrol başarısız";
+            const failed = process.env.FAILED.trim();
+            const { data: open } = await github.rest.issues.listForRepo({ ...context.repo, state: "open", labels: "uptime", per_page: 1 });
+            const now = new Date().toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" });
+            if (failed && open.length === 0) {
+              await github.rest.issues.create({ ...context.repo, title, labels: ["uptime"], assignees: [context.repo.owner],
+                body: `${now} itibarıyla yanıt vermeyen adresler (3 deneme, 20 sn arayla):\n\n${failed}\n\nDüzelince bu kayıt kendiliğinden kapanır.` });
+            } else if (!failed && open.length > 0) {
+              await github.rest.issues.createComment({ ...context.repo, issue_number: open[0].number, body: `${now}: tüm adresler yeniden yanıt veriyor.` });
+              await github.rest.issues.update({ ...context.repo, issue_number: open[0].number, state: "closed" });
+            }
