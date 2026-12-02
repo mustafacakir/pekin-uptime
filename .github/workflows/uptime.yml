@@ -34,7 +34,8 @@ jobs:
             IFS='|' read -r name url expect <<< "$t"
             ok=0
             for attempt in 1 2 3; do
-              body=$(curl -sS -m 15 -o - -w '\n%{http_code}' "$url" 2>/dev/null || true)
+              # Kendi User-Agent'ımız: Cloudflare curl'ün varsayılanını bot doğrulamasına (403, cf-mitigated: challenge) yönlendiriyor.
+              body=$(curl -sS -m 15 -A "pekin-uptime/1.0 (+https://github.com/mustafacakir/pekin-uptime)" -o - -w '\n%{http_code}' "$url" 2>/dev/null || true)
               code=$(tail -n1 <<< "$body")
               if [[ "$code" =~ ^(200|204)$ ]] && { [[ -z "$expect" ]] || grep -qF "$expect" <<< "$body"; }; then ok=1; break; fi
               [[ $attempt -lt 3 ]] && sleep 20
