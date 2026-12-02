@@ -1,0 +1,12 @@
+name: diag
+on: workflow_dispatch
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -s https://ipinfo.io/country || true
+          for ua in "curl/8" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0 Safari/537.36" "pekin-uptime/1.0"; do
+            echo "== UA: $ua"
+            curl -s -o /dev/null -D - -A "$ua" https://mesaj.pekinteknoloji.com/health | grep -iE "^HTTP|cf-mitigated|server:|cf-ray" || true
+          done
